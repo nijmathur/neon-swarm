@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>VOID DRIFT</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #05010f;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    font-family: 'Courier New', monospace;
+  }
+  body { position: fixed; width: 100%; }
+  #wrap { position: relative; }
+  canvas {
+    display: block;
+    background: #05010f;
+    box-shadow: 0 0 40px rgba(57, 255, 106, 0.2), 0 0 120px rgba(0, 229, 255, 0.12);
+    border: 1px solid rgba(57, 255, 106, 0.25);
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+  }
+</style>
+</head>
+<body>
+<a id="back" href="/" style="position:fixed;top:10px;left:12px;z-index:5;color:#00e5ff;text-decoration:none;font:bold 13px 'Courier New',monospace;text-shadow:0 0 8px rgba(0,229,255,.8);opacity:.75">&#9664; ARCADE</a>
+<div id="wrap"><canvas id="game" width="480" height="640"></canvas></div>
+<script>
+(() => {
+"use strict";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = 480, H = 640;
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * DPR; canvas.height = H * DPR;
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+const IS_TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+
+function fit() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H) * 0.98;
+  canvas.style.width = (W * s) + "px";
+  canvas.style.height = (H * s) + "px";
+}
+window.addEventListener("resize", fit); fit();
+
+// ---------- audio ----------
+let AC = null;
+function audio() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } return AC; }
+function beep(freq, dur, type = "square", vol = 0.06, slide = 0) {
+  const ac = audio(); if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), ac.currentTime + dur);
+  g.gain.setValueAtTime(vol, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+  o.connect(g); g.connect(ac.destination);
+  o.start(); o.stop(ac.currentTime + dur);
+}
+const sfx = {
+  shoot: () => beep(760, 0.07, "square", 0.04, -400),
+  boom:  (big) => beep(big ? 80 : 140, big ? 0.4 : 0.25, "sawtooth", 0.08, -60),
+  thrust:() => beep(90, 0.06, "sawtooth", 0.015),
+  die:   () => beep(280, 0.6, "sawtooth", 0.1, -240),
+  wave:  () => { beep(440, 0.12, "square", 0.05); setTimeout(() => beep(660, 0.12, "square", 0.05), 130); setTimeout(() => beep(880, 0.2, "square", 0.05), 260); },
+};
+
+// ---------- input ----------
+const keys = {};
+window.addEventListener("keydown", e => {
+  if (["ArrowLeft","ArrowRight","ArrowUp"," "].includes(e.key)) e.preventDefault();
+  keys[e.key.toLowerCase()] = true;
+  if (e.key === " ") keys.space = true;
+  if (e.key === "Enter") handleAction();
+});
+window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; if (e.key === " ") keys.space = false; });
+
+// touch joystick: drag from touch-down anchor sets rotation + thrust; auto-fire while touching
+let anchor = null, stickVec = { x: 0, y: 0 };
+function ptrPos(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault(); audio();
+  if (state === "title") { startGame(); return; }
+  if (state === "gameover") { state = "title"; return; }
+  anchor = ptrPos(e); stickVec = { x: 0, y: 0 };
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+});
+canvas.addEventListener("pointermove", e => {
+  if (!anchor) return;
+  const p = ptrPos(e);
+  const dx = p.x - anchor.x, dy = p.y - anchor.y;
+  const mag = Math.min(1, Math.hypot(dx, dy) / 46);
+  const ang = Math.atan2(dy, dx);
+  stickVec = { x: Math.cos(ang) * mag, y: Math.sin(ang) * mag };
+});
+function clearStick() { anchor = null; stickVec = { x: 0, y: 0 }; }
+canvas.addEventListener("pointerup", clearStick);
+canvas.addEventListener("pointercancel", clearStick);
+
+function handleAction() {
+  if (state === "title") startGame();
+  else if (state === "gameover") state = "title";
+}
+
+// ---------- helpers ----------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const TAU = Math.PI * 2;
+function wrap(v, max) { if (v < 0) return v + max; if (v > max) return v - max; return v; }
+function glow(color, blur = 14) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
+function noglow() { ctx.shadowBlur = 0; }
+function hexFill(hex, a) {
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+// ---------- stars ----------
+const stars = [];
+for (let i = 0; i < 100; i++) stars.push({ x: rnd(0, W), y: rnd(0, H), s: rnd(0.4, 1.8), tw: rnd(0, TAU) });
+
+// ---------- state ----------
+let state = "title";
+let score = 0, lives = 3, wave = 0;
+let hiscore = 0;
+try { hiscore = +localStorage.getItem("voiddrift_hi") || 0; } catch (e) {}
+let shake = 0, waveTimer = 0, flashMsg = "", flashTimer = 0;
+
+const ship = { x: W / 2, y: H / 2, a: -Math.PI / 2, vx: 0, vy: 0, r: 11, alive: true, respawn: 0, inv: 0 };
+let bullets = [], rocks = [], parts = [];
+let fireCd = 0;
+
+const SIZES = { big: { r: 34, next: "med", pts: 20 }, med: { r: 20, next: "small", pts: 50 }, small: { r: 11, next: null, pts: 100 } };
+
+function makeRock(size, x, y) {
+  const s = SIZES[size];
+  const verts = [];
+  const n = 9 + Math.floor(rnd(0, 4));
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU;
+    verts.push(s.r * rnd(0.72, 1.15));
+  }
+  const ang = rnd(0, TAU);
+  return {
+    size, x, y, r: s.r, verts,
+    vx: Math.cos(ang) * rnd(20, 60) * (size === "small" ? 1.6 : size === "med" ? 1.25 : 1),
+    vy: Math.sin(ang) * rnd(20, 60) * (size === "small" ? 1.6 : size === "med" ? 1.25 : 1),
+    rot: rnd(0, TAU), rotSpeed: rnd(-1, 1),
+  };
+}
+
+function buildWave(n) {
+  rocks = [];
+  const count = Math.min(3 + n, 9);
+  for (let i = 0; i < count; i++) {
+    let x, y;
+    do { x = rnd(0, W); y = rnd(0, H); } while (Math.hypot(x - W / 2, y - H / 2) < 130);
+    rocks.push(makeRock("big", x, y));
+  }
+}
+
+function startGame() {
+  score = 0; lives = 3; wave = 0;
+  ship.x = W / 2; ship.y = H / 2; ship.vx = 0; ship.vy = 0; ship.a = -Math.PI / 2; ship.alive = true; ship.inv = 2;
+  bullets = []; parts = [];
+  nextWave();
+}
+function nextWave() {
+  wave++;
+  buildWave(wave);
+  state = "wavein"; waveTimer = 1.6;
+  sfx.wave();
+}
+
+function explode(x, y, color, n = 14, big = false) {
+  for (let i = 0; i < n; i++) {
+    const a = rnd(0, TAU), sp = rnd(30, big ? 220 : 140);
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rnd(0.25, big ? 0.7 : 0.5), t: 0, color, s: rnd(1, big ? 3 : 2.2) });
+  }
+}
+function flash(msg) { flashMsg = msg; flashTimer = 1.3; }
+
+function killShip() {
+  ship.alive = false; ship.respawn = 1.6; lives--;
+  explode(ship.x, ship.y, "#39ff6a", 28, true);
+  sfx.die(); shake = 8;
+}
+function gameOver() {
+  state = "gameover";
+  if (score > hiscore) { hiscore = score; try { localStorage.setItem("voiddrift_hi", String(hiscore)); } catch (e) {} }
+}
+
+// ---------- update ----------
+let last = 0;
+function loop(ts) {
+  const dt = Math.min(0.033, (ts - last) / 1000 || 0.016);
+  last = ts;
+  update(dt);
+  draw(dt);
+  requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  for (const s of stars) s.tw += dt;
+  if (shake > 0) shake = Math.max(0, shake - dt * 30);
+  if (flashTimer > 0) flashTimer -= dt;
+
+  if (state === "title" || state === "gameover") return;
+  if (state === "wavein") { waveTimer -= dt; if (waveTimer <= 0) state = "play"; }
+
+  const stickMag = Math.hypot(stickVec.x, stickVec.y);
+  const usingStick = stickMag > 0.12;
+
+  if (!ship.alive) {
+    ship.respawn -= dt;
+    if (ship.respawn <= 0) {
+      if (lives <= 0) { gameOver(); return; }
+      const clear = rocks.every(r => Math.hypot(r.x - W / 2, r.y - H / 2) > 100);
+      if (clear) { ship.alive = true; ship.x = W / 2; ship.y = H / 2; ship.vx = 0; ship.vy = 0; ship.inv = 2; }
+      else ship.respawn = 0.3;
+    }
+  } else {
+    let rotInput = 0, thrust = false;
+    if (keys.arrowleft || keys.a) rotInput -= 1;
+    if (keys.arrowright || keys.d) rotInput += 1;
+    if (keys.arrowup || keys.w) thrust = true;
+
+    if (usingStick) {
+      const targetA = Math.atan2(stickVec.y, stickVec.x);
+      let diff = targetA - ship.a;
+      while (diff > Math.PI) diff -= TAU;
+      while (diff < -Math.PI) diff += TAU;
+      ship.a += clamp(diff, -4.2 * dt, 4.2 * dt);
+      thrust = stickMag > 0.35;
+    } else {
+      ship.a += rotInput * 3.6 * dt;
+    }
+
+    if (thrust) {
+      ship.vx += Math.cos(ship.a) * 220 * dt;
+      ship.vy += Math.sin(ship.a) * 220 * dt;
+      if (Math.random() < 0.6) sfx.thrust();
+    }
+    ship.vx *= 0.992; ship.vy *= 0.992;
+    const sp = Math.hypot(ship.vx, ship.vy);
+    if (sp > 260) { ship.vx = ship.vx / sp * 260; ship.vy = ship.vy / sp * 260; }
+    ship.x = wrap(ship.x + ship.vx * dt, W);
+    ship.y = wrap(ship.y + ship.vy * dt, H);
+    if (ship.inv > 0) ship.inv -= dt;
+
+    fireCd -= dt;
+    const autoFire = anchor !== null;
+    if ((keys.space || autoFire) && fireCd <= 0 && bullets.length < 6) {
+      fireCd = 0.22;
+      bullets.push({
+        x: ship.x + Math.cos(ship.a) * 14, y: ship.y + Math.sin(ship.a) * 14,
+        vx: Math.cos(ship.a) * 380 + ship.vx, vy: Math.sin(ship.a) * 380 + ship.vy,
+        life: 0.9, t: 0,
+      });
+      sfx.shoot();
+    }
+  }
+
+  for (const b of bullets) { b.x = wrap(b.x + b.vx * dt, W); b.y = wrap(b.y + b.vy * dt, H); b.t += dt; }
+  bullets = bullets.filter(b => b.t < b.life);
+
+  for (const r of rocks) {
+    r.x = wrap(r.x + r.vx * dt, W); r.y = wrap(r.y + r.vy * dt, H);
+    r.rot += r.rotSpeed * dt;
+  }
+
+  // bullet vs rock
+  for (const b of bullets) {
+    for (const r of rocks) {
+      if (r.dead) continue;
+      const dx = b.x - r.x, dy = b.y - r.y;
+      if (dx * dx + dy * dy < r.r * r.r) {
+        b.dead = true; r.dead = true;
+        const s = SIZES[r.size];
+        score += s.pts;
+        explode(r.x, r.y, "#39ff6a", r.size === "big" ? 20 : 12, r.size === "big");
+        sfx.boom(r.size === "big");
+        shake = Math.max(shake, r.size === "big" ? 4 : 2);
+        if (s.next) {
+          for (let i = 0; i < 2; i++) rocks.push(makeRock(s.next, r.x + rnd(-6, 6), r.y + rnd(-6, 6)));
+        }
+        break;
+      }
+    }
+  }
+  bullets = bullets.filter(b => !b.dead);
+  rocks = rocks.filter(r => !r.dead);
+
+  // ship vs rock
+  if (ship.alive && ship.inv <= 0) {
+    for (const r of rocks) {
+      const dx = r.x - ship.x, dy = r.y - ship.y;
+      if (dx * dx + dy * dy < (r.r + ship.r * 0.7) * (r.r + ship.r * 0.7)) { killShip(); break; }
+    }
+  }
+
+  for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= (1 - dt * 2); p.vy *= (1 - dt * 2); }
+  parts = parts.filter(p => p.t < p.life);
+
+  if (state === "play" && rocks.length === 0) nextWave();
+}
+
+// ---------- drawing ----------
+function drawShip() {
+  if (!ship.alive) return;
+  if (ship.inv > 0 && Math.floor(last / 90) % 2 !== 0) return;
+  ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.a + Math.PI / 2);
+  glow("#39ff6a", 16); ctx.strokeStyle = "#39ff6a"; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -14); ctx.lineTo(9, 10); ctx.lineTo(0, 6); ctx.lineTo(-9, 10);
+  ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = "rgba(57,255,106,0.15)"; ctx.fill();
+  const thrusting = keys.arrowup || keys.w || (anchor && Math.hypot(stickVec.x, stickVec.y) > 0.35);
+  if (thrusting) {
+    ctx.strokeStyle = "#ff9d00"; glow("#ff9d00", 10);
+    ctx.beginPath(); ctx.moveTo(-4, 8); ctx.lineTo(0, 8 + rnd(6, 14)); ctx.lineTo(4, 8); ctx.stroke();
+  }
+  ctx.restore(); noglow();
+}
+
+function drawRock(r) {
+  ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+  glow("#00e5ff", 10); ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 1.8;
+  ctx.fillStyle = "rgba(0,229,255,0.06)";
+  ctx.beginPath();
+  const n = r.verts.length;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU;
+    const vr = r.verts[i];
+    const x = Math.cos(a) * vr, y = Math.sin(a) * vr;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore(); noglow();
+}
+
+// draw an entity plus wrapped ghosts near edges so wrap-around looks seamless
+function drawWrapped(x, y, r, fn) {
+  const offs = [[0,0]];
+  if (x < r) offs.push([W, 0]); if (x > W - r) offs.push([-W, 0]);
+  if (y < r) offs.push([0, H]); if (y > H - r) offs.push([0, -H]);
+  for (const [ox, oy] of offs) { ctx.save(); ctx.translate(ox, oy); fn(); ctx.restore(); }
+}
+
+function draw(dt) {
+  ctx.save();
+  if (shake > 0) ctx.translate(rnd(-shake, shake), rnd(-shake, shake));
+  ctx.clearRect(-20, -20, W + 40, H + 40);
+
+  for (const s of stars) { ctx.globalAlpha = 0.4 + 0.4 * Math.sin(s.tw); ctx.fillStyle = "#7df"; ctx.fillRect(s.x, s.y, s.s, s.s + 1); }
+  ctx.globalAlpha = 1;
+
+  if (state === "title") { drawTitle(); ctx.restore(); return; }
+
+  for (const p of parts) {
+    ctx.globalAlpha = 1 - p.t / p.life;
+    glow(p.color, 8); ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
+  }
+  ctx.globalAlpha = 1; noglow();
+
+  glow("#ffe94d", 10); ctx.fillStyle = "#ffe94d";
+  for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 2.6, 0, TAU); ctx.fill(); }
+  noglow();
+
+  for (const r of rocks) drawWrapped(r.x, r.y, r.r, () => drawRock(r));
+  drawWrapped(ship.x, ship.y, ship.r, drawShip);
+
+  drawHUD();
+
+  if (state === "wavein") {
+    ctx.textAlign = "center"; glow("#ff3df0", 18);
+    ctx.fillStyle = "#ff3df0"; ctx.font = "bold 30px 'Courier New'";
+    ctx.fillText("SECTOR " + wave, W / 2, H / 2 - 10);
+    noglow();
+  }
+  if (flashTimer > 0) {
+    ctx.globalAlpha = clamp(flashTimer, 0, 1);
+    ctx.textAlign = "center"; glow("#ffe94d", 14);
+    ctx.fillStyle = "#ffe94d"; ctx.font = "bold 18px 'Courier New'";
+    ctx.fillText(flashMsg, W / 2, H - 120);
+    noglow(); ctx.globalAlpha = 1;
+  }
+  if (state === "gameover") drawGameOver();
+
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.textAlign = "left"; ctx.font = "bold 14px 'Courier New'";
+  glow("#00e5ff", 8); ctx.fillStyle = "#00e5ff";
+  ctx.fillText("SCORE " + score, 12, 22);
+  ctx.textAlign = "center"; ctx.fillStyle = "#ff3df0"; glow("#ff3df0", 8);
+  ctx.fillText("HI " + Math.max(hiscore, score), W / 2, 22);
+  noglow();
+  ctx.textAlign = "right"; ctx.fillStyle = "#39ff6a"; glow("#39ff6a", 8);
+  ctx.fillText("SHIPS " + lives, W - 12, 22);
+  noglow();
+}
+
+function drawTitle() {
+  ctx.textAlign = "center";
+  glow("#39ff6a", 24); ctx.fillStyle = "#39ff6a"; ctx.font = "bold 44px 'Courier New'";
+  ctx.fillText("VOID", W / 2, H / 2 - 90);
+  glow("#00e5ff", 24); ctx.fillStyle = "#00e5ff";
+  ctx.fillText("DRIFT", W / 2, H / 2 - 44);
+  noglow();
+  ctx.fillStyle = "#cfd8ff"; ctx.font = "14px 'Courier New'";
+  if (IS_TOUCH) ctx.fillText("DRAG to steer & thrust — auto-fire", W / 2, H / 2 + 14);
+  else ctx.fillText("← → rotate · ↑ thrust · SPACE fire", W / 2, H / 2 + 14);
+  ctx.fillText("Big rocks split when shot — clear the sector", W / 2, H / 2 + 38);
+  if (hiscore > 0) { ctx.fillStyle = "#ffe94d"; ctx.fillText("HIGH SCORE  " + hiscore, W / 2, H / 2 + 74); }
+  if (Math.floor(last / 500) % 2 === 0) {
+    glow("#39ff6a", 12); ctx.fillStyle = "#39ff6a"; ctx.font = "bold 18px 'Courier New'";
+    ctx.fillText(IS_TOUCH ? "TAP TO START" : "PRESS ENTER / SPACE", W / 2, H / 2 + 130);
+    noglow();
+  }
+  ctx.save(); ctx.translate(W / 2, H - 80); ctx.rotate(-Math.PI / 2 + Math.PI / 2);
+  glow("#39ff6a", 16); ctx.strokeStyle = "#39ff6a"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(9, 10); ctx.lineTo(0, 6); ctx.lineTo(-9, 10);
+  ctx.closePath(); ctx.stroke(); ctx.fillStyle = "rgba(57,255,106,0.15)"; ctx.fill();
+  ctx.restore(); noglow();
+}
+
+function drawGameOver() {
+  ctx.fillStyle = "rgba(5,1,15,0.65)"; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; glow("#ff3d5a", 20);
+  ctx.fillStyle = "#ff3d5a"; ctx.font = "bold 38px 'Courier New'";
+  ctx.fillText("GAME OVER", W / 2, H / 2 - 30);
+  noglow();
+  ctx.fillStyle = "#cfd8ff"; ctx.font = "16px 'Courier New'";
+  ctx.fillText("SCORE  " + score, W / 2, H / 2 + 8);
+  if (score >= hiscore && score > 0) { ctx.fillStyle = "#ffe94d"; ctx.fillText("★ NEW HIGH SCORE ★", W / 2, H / 2 + 34); }
+  if (Math.floor(last / 500) % 2 === 0) {
+    ctx.fillStyle = "#39ff6a"; ctx.font = "bold 15px 'Courier New'";
+    ctx.fillText(IS_TOUCH ? "TAP TO CONTINUE" : "ENTER TO CONTINUE", W / 2, H / 2 + 74);
+  }
+}
+
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
