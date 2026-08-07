@@ -18,10 +18,14 @@
     background: #05010f;
     box-shadow: 0 0 40px rgba(0, 229, 255, 0.25), 0 0 120px rgba(255, 0, 200, 0.12);
     border: 1px solid rgba(0, 229, 255, 0.25);
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
   }
+  body { position: fixed; width: 100%; }
 </style>
 </head>
 <body>
+<a id="back" href="/" style="position:fixed;top:10px;left:12px;z-index:5;color:#00e5ff;text-decoration:none;font:bold 13px 'Courier New',monospace;text-shadow:0 0 8px rgba(0,229,255,.8);opacity:.75">&#9664; ARCADE</a>
 <div id="wrap"><canvas id="game" width="480" height="640"></canvas></div>
 <script>
 (() => {
@@ -29,7 +33,11 @@
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const W = canvas.width, H = canvas.height;
+const W = 480, H = 640;
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * DPR; canvas.height = H * DPR;
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+const IS_TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 
 // ---------- scale to fit window ----------
 function fit() {
@@ -77,20 +85,23 @@ window.addEventListener("keyup", e => {
   keys[e.key.toLowerCase()] = false;
   if (e.key === " ") keys.space = false;
 });
-// touch: left/right halves move, tap top shoots — simple mobile fallback
-let touchDir = 0, touchFire = false;
-canvas.addEventListener("touchstart", onTouch, {passive:false});
-canvas.addEventListener("touchmove", onTouch, {passive:false});
-canvas.addEventListener("touchend", e => { e.preventDefault(); touchDir = 0; touchFire = false; if (state !== "play") handleStateKeys({key:"Enter"}); }, {passive:false});
-function onTouch(e) {
-  e.preventDefault();
+// touch/pointer: drag anywhere to move the ship, auto-fire while touching
+let touchX = null, touchFire = false;
+function ptrX(e) {
   const r = canvas.getBoundingClientRect();
-  touchDir = 0; touchFire = true;
-  for (const t of e.touches) {
-    const x = (t.clientX - r.left) / r.width;
-    if (x < 0.4) touchDir = -1; else if (x > 0.6) touchDir = 1;
-  }
+  return (e.clientX - r.left) / r.width * W;
 }
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault(); audio();
+  if (state === "title") { startGame(); return; }
+  if (state === "gameover") { state = "title"; return; }
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  touchX = ptrX(e); touchFire = true;
+});
+canvas.addEventListener("pointermove", e => { if (touchFire) touchX = ptrX(e); });
+const endPtr = () => { touchX = null; touchFire = false; };
+canvas.addEventListener("pointerup", endPtr);
+canvas.addEventListener("pointercancel", endPtr);
 
 // ---------- helpers ----------
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -248,8 +259,13 @@ function update(dt) {
     let dir = 0;
     if (keys.arrowleft || keys.a) dir -= 1;
     if (keys.arrowright || keys.d) dir += 1;
-    dir += touchDir;
-    player.x = clamp(player.x + clamp(dir, -1, 1) * player.speed * dt, 24, W - 24);
+    if (dir) {
+      player.x = clamp(player.x + dir * player.speed * dt, 24, W - 24);
+    } else if (touchX !== null) {
+      const dx = touchX - player.x;
+      const step = Math.sign(dx) * Math.min(Math.abs(dx), player.speed * 1.7 * dt);
+      player.x = clamp(player.x + step, 24, W - 24);
+    }
     if (player.inv > 0) player.inv -= dt;
     if (player.weaponTimer > 0) { player.weaponTimer -= dt; if (player.weaponTimer <= 0) player.weapon = "single"; }
     if (player.rapidTimer > 0) player.rapidTimer -= dt;
@@ -600,13 +616,14 @@ function drawTitle() {
   ctx.fillText("SWARM", W / 2, H / 2 - 44);
   noglow();
   ctx.fillStyle = "#cfd8ff"; ctx.font = "14px 'Courier New'";
-  ctx.fillText("← → or A/D to move   ·   SPACE to fire", W / 2, H / 2 + 14);
+  if (IS_TOUCH) ctx.fillText("DRAG to move — auto-fire while touching", W / 2, H / 2 + 14);
+  else ctx.fillText("← → or A/D to move   ·   SPACE to fire", W / 2, H / 2 + 14);
   ctx.fillText("Diving enemies are worth 2×", W / 2, H / 2 + 38);
   if (hiscore > 0) { ctx.fillStyle = "#ffe94d"; ctx.fillText("HIGH SCORE  " + hiscore, W / 2, H / 2 + 74); }
   if (Math.floor(last / 500) % 2 === 0) {
     glow("#39ff6a", 12);
     ctx.fillStyle = "#39ff6a"; ctx.font = "bold 18px 'Courier New'";
-    ctx.fillText("PRESS ENTER / SPACE", W / 2, H / 2 + 130);
+    ctx.fillText(IS_TOUCH ? "TAP TO START" : "PRESS ENTER / SPACE", W / 2, H / 2 + 130);
     noglow();
   }
   drawShip(W / 2, H - 70);
@@ -628,7 +645,7 @@ function drawGameOver() {
   }
   if (Math.floor(last / 500) % 2 === 0) {
     ctx.fillStyle = "#39ff6a"; ctx.font = "bold 15px 'Courier New'";
-    ctx.fillText("ENTER TO CONTINUE", W / 2, H / 2 + 74);
+    ctx.fillText(IS_TOUCH ? "TAP TO CONTINUE" : "ENTER TO CONTINUE", W / 2, H / 2 + 74);
   }
 }
 

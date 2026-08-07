@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>NMATHUR ARCADE</title>
+<style>
+  :root {
+    --cyan: #00e5ff;
+    --pink: #ff3df0;
+    --green: #39ff6a;
+    --yellow: #ffe94d;
+    --bg: #05010f;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%;
+    background: var(--bg);
+    font-family: 'Courier New', monospace;
+    color: #cfd8ff;
+  }
+  body {
+    display: flex; flex-direction: column; align-items: center;
+    padding: 32px 16px calc(24px + env(safe-area-inset-bottom));
+    background:
+      radial-gradient(ellipse at 20% 0%, rgba(0,229,255,0.07), transparent 50%),
+      radial-gradient(ellipse at 80% 100%, rgba(255,61,240,0.07), transparent 50%),
+      var(--bg);
+  }
+  /* starfield */
+  #stars { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  main { position: relative; z-index: 1; width: 100%; max-width: 960px; }
+
+  h1 {
+    text-align: center; margin: 12px 0 4px;
+    font-size: clamp(30px, 8vw, 56px); letter-spacing: 0.08em;
+  }
+  h1 .a { color: var(--cyan); text-shadow: 0 0 18px var(--cyan), 0 0 60px rgba(0,229,255,.5); }
+  h1 .b { color: var(--pink); text-shadow: 0 0 18px var(--pink), 0 0 60px rgba(255,61,240,.5); }
+  .tag {
+    text-align: center; color: #8b93c9; margin: 0 0 36px;
+    font-size: clamp(12px, 3vw, 15px); letter-spacing: 0.2em;
+  }
+
+  .grid {
+    display: grid; gap: 22px;
+    grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  }
+  .card {
+    position: relative; display: block; text-decoration: none; color: inherit;
+    border: 1px solid rgba(0,229,255,0.35); border-radius: 10px;
+    padding: 20px 18px 18px; background: rgba(10, 5, 30, 0.6);
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+    min-height: 190px;
+  }
+  a.card:hover, a.card:focus-visible {
+    transform: translateY(-4px);
+    border-color: var(--cyan);
+    box-shadow: 0 0 24px rgba(0,229,255,0.35), 0 0 80px rgba(0,229,255,0.12);
+    outline: none;
+  }
+  a.card:active { transform: translateY(-1px); }
+  .card h2 {
+    margin: 0 0 8px; font-size: 20px; letter-spacing: 0.06em; color: var(--cyan);
+    text-shadow: 0 0 10px rgba(0,229,255,0.7);
+  }
+  .card p { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: #a8b0dd; }
+  .cab {
+    height: 64px; margin-bottom: 14px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.06);
+    font-size: 30px; letter-spacing: 0.3em; overflow: hidden;
+  }
+  .play {
+    display: inline-block; font-weight: bold; font-size: 13px; letter-spacing: 0.15em;
+    color: var(--green); text-shadow: 0 0 10px rgba(57,255,106,0.8);
+  }
+  a.card:hover .play::after { content: " ▸"; }
+
+  .card.soon { border-style: dashed; border-color: rgba(139,147,201,0.35); opacity: 0.75; }
+  .card.soon h2 { color: #8b93c9; text-shadow: none; }
+  .card.soon .cab { color: #565e8c; font-size: 22px; }
+  .badge {
+    position: absolute; top: 12px; right: 12px; font-size: 10px; letter-spacing: 0.12em;
+    padding: 3px 8px; border-radius: 20px;
+    border: 1px solid var(--yellow); color: var(--yellow);
+    text-shadow: 0 0 8px rgba(255,233,77,0.6);
+  }
+  .card.soon .badge { border-color: #565e8c; color: #8b93c9; text-shadow: none; }
+
+  footer {
+    position: relative; z-index: 1; margin-top: 40px;
+    font-size: 11px; color: #565e8c; letter-spacing: 0.15em; text-align: center;
+  }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<main>
+  <h1><span class="a">NMATHUR</span> <span class="b">ARCADE</span></h1>
+  <p class="tag">INSERT COIN · CHOOSE YOUR GAME</p>
+
+  <div class="grid">
+    <a class="card" href="/neon-swarm">
+      <span class="badge">PLAYABLE</span>
+      <div class="cab" aria-hidden="true">
+        <svg width="150" height="48" viewBox="0 0 150 48">
+          <g stroke="#39ff6a" fill="none" stroke-width="1.5">
+            <path d="M20 10 l6 5 l-3 6 l-6 0 l-3 -6 z"/>
+            <path d="M50 10 l6 5 l-3 6 l-6 0 l-3 -6 z"/>
+            <path d="M80 10 l6 5 l-3 6 l-6 0 l-3 -6 z"/>
+          </g>
+          <g stroke="#ff3df0" fill="none" stroke-width="1.5">
+            <path d="M110 8 l8 6 l-8 6 l-8 -6 z"/>
+            <path d="M133 8 l8 6 l-8 6 l-8 -6 z"/>
+          </g>
+          <path d="M75 44 l-8 -10 h16 z" fill="rgba(0,229,255,0.2)" stroke="#00e5ff" stroke-width="1.5"/>
+          <rect x="74" y="24" width="2" height="8" fill="#ffe94d"/>
+        </svg>
+      </div>
+      <h2>NEON SWARM</h2>
+      <p>Galaga-style fixed shooter. Blast the swarm, dodge dive-bombers, grab power-ups. Keyboard or touch.</p>
+      <span class="play">PLAY</span>
+    </a>
+
+    <div class="card soon">
+      <span class="badge">COMING SOON</span>
+      <div class="cab">?</div>
+      <h2>GAME 002</h2>
+      <p>The cabinet is dark... for now.</p>
+    </div>
+
+    <div class="card soon">
+      <span class="badge">COMING SOON</span>
+      <div class="cab">?</div>
+      <h2>GAME 003</h2>
+      <p>The cabinet is dark... for now.</p>
+    </div>
+  </div>
+</main>
+<footer>GAMES.NMATHUR.NET</footer>
+
+<script>
+// drifting starfield background
+(() => {
+  const c = document.getElementById("stars"), x = c.getContext("2d");
+  let W, H, stars = [];
+  function size() {
+    W = c.width = innerWidth; H = c.height = innerHeight;
+    stars = Array.from({length: 110}, () => ({
+      x: Math.random() * W, y: Math.random() * H,
+      s: 0.4 + Math.random() * 1.8, v: 8 + Math.random() * 40,
+      col: Math.random() < 0.12 ? "#ff44dd" : (Math.random() < 0.3 ? "#77ddff" : "#ffffff"),
+    }));
+  }
+  addEventListener("resize", size); size();
+  let last = 0;
+  (function tick(t) {
+    const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
+    x.clearRect(0, 0, W, H);
+    for (const s of stars) {
+      s.y += s.v * dt; if (s.y > H) { s.y = -2; s.x = Math.random() * W; }
+      x.globalAlpha = Math.min(1, s.s / 1.6);
+      x.fillStyle = s.col;
+      x.fillRect(s.x, s.y, s.s, s.s + 1);
+    }
+    x.globalAlpha = 1;
+    requestAnimationFrame(tick);
+  })(0);
+})();
+</script>
+</body>
+</html>
