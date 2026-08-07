@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>STAR CATCH</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #140b2e;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    font-family: 'Comic Sans MS', 'Trebuchet MS', 'Segoe UI', sans-serif;
+  }
+  body { position: fixed; width: 100%; }
+  #wrap { position: relative; }
+  canvas {
+    display: block;
+    background: #140b2e;
+    box-shadow: 0 0 40px rgba(255, 214, 102, 0.2), 0 0 120px rgba(109, 255, 179, 0.12);
+    border: 1px solid rgba(255, 214, 102, 0.3);
+    border-radius: 14px;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+  }
+</style>
+</head>
+<body>
+<a id="back" href="/" style="position:fixed;top:10px;left:12px;z-index:5;color:#ffd166;text-decoration:none;font:bold 13px 'Trebuchet MS',sans-serif;text-shadow:0 0 8px rgba(255,209,102,.8);opacity:.8">&#9664; ARCADE</a>
+<div id="wrap"><canvas id="game" width="480" height="640"></canvas></div>
+<script>
+(() => {
+"use strict";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = 480, H = 640;
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * DPR; canvas.height = H * DPR;
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+const IS_TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+
+function fit() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H) * 0.98;
+  canvas.style.width = (W * s) + "px";
+  canvas.style.height = (H * s) + "px";
+}
+window.addEventListener("resize", fit); fit();
+
+// ---------- helpers ----------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rnd(a, b + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const TAU = Math.PI * 2;
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; }
+function hexFill(hex, a) {
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+function glow(color, blur = 16) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
+function noglow() { ctx.shadowBlur = 0; }
+
+// ---------- audio (cheerful, gentle) ----------
+let AC = null;
+function audio() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } return AC; }
+function beep(freq, dur, type = "sine", vol = 0.05, delay = 0) {
+  const ac = audio(); if (!ac) return;
+  const t0 = ac.currentTime + delay;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(ac.destination);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+const sfx = {
+  correct: () => { beep(523, 0.16, "sine", 0.06); beep(659, 0.16, "sine", 0.06, 0.09); beep(784, 0.22, "sine", 0.06, 0.18); },
+  wrong: () => beep(220, 0.18, "triangle", 0.045),
+  levelup: () => { beep(523, 0.12, "sine", 0.06); beep(659, 0.12, "sine", 0.06, 0.1); beep(784, 0.12, "sine", 0.06, 0.2); beep(1047, 0.28, "sine", 0.07, 0.3); },
+  tap: () => beep(700, 0.05, "sine", 0.03),
+};
+
+// ---------- speech (read-aloud for pre-readers) ----------
+let speechOn = true;
+const canSpeak = "speechSynthesis" in window;
+function speak(text) {
+  if (!speechOn || !canSpeak) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 0.95; u.pitch = 1.15; u.volume = 0.9;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+// ---------- input ----------
+let started = false;
+function ptrPos(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault(); audio();
+  const p = ptrPos(e);
+  if (!started) { start(); return; }
+  if (p.x > W - 46 && p.y < 46) { speechOn = !speechOn; sfx.tap(); if (speechOn) speak("Sounds on"); return; }
+  handleTap(p);
+});
+window.addEventListener("keydown", e => {
+  if (!started && (e.key === "Enter" || e.key === " ")) { start(); return; }
+  const n = parseInt(e.key, 10);
+  if (started && n >= 1 && n <= 4) { const b = bubbles[n - 1]; if (b) tapBubble(b); }
+});
+
+// ---------- background stars ----------
+const stars = [];
+for (let i = 0; i < 60; i++) stars.push({ x: rnd(0, W), y: rnd(0, H), s: rnd(1, 2.6), tw: rnd(0, TAU), spd: rnd(0.6, 1.6) });
+
+// ---------- state ----------
+const PALETTE = ["#4dd9ff", "#ff8fd9", "#6dffb3", "#ffe066"];
+const CHEERS = ["Great job!", "Awesome!", "You got it!", "Super star!", "Nice work!", "Fantastic!", "Way to go!", "Brilliant!"];
+const MILESTONE_CHEERS = ["AMAZING!", "MATH STAR!", "INCREDIBLE!", "SUPERB!", "WOW!"];
+
+let totalStars = 0;
+let level = 1;
+let question = null;
+let bubbles = [];
+let parts = [];
+let flashMsg = "", flashTimer = 0, flashColor = "#ffe066";
+let celebrate = 0, celebrateText = "";
+let shakeCam = 0;
+
+const SLOTS = [
+  { x: W * 0.27, y: 250 }, { x: W * 0.73, y: 250 },
+  { x: W * 0.27, y: 440 }, { x: W * 0.73, y: 440 },
+];
+const BR = 74;
+
+function opWord(op) { return op === "+" ? "plus" : op === "-" ? "minus" : "times"; }
+
+function generateQuestion() {
+  let a, b, op;
+  if (level === 1) { op = "+"; a = randInt(1, 4); b = randInt(1, 5 - a); }
+  else if (level === 2) { op = "+"; a = randInt(1, 9); b = randInt(1, 10 - a); }
+  else if (level === 3) {
+    op = Math.random() < 0.5 ? "+" : "-";
+    if (op === "+") { a = randInt(1, 9); b = randInt(1, 10 - a); }
+    else { a = randInt(2, 10); b = randInt(1, a - 1); }
+  } else {
+    const roll = Math.random();
+    if (roll < 0.4) { op = "+"; a = randInt(1, 19); b = randInt(1, 20 - a); }
+    else if (roll < 0.75) { op = "-"; a = randInt(2, 20); b = randInt(1, a - 1); }
+    else { op = "×"; a = pick([2, 5, 10]); b = randInt(1, 10); }
+  }
+  const answer = op === "+" ? a + b : op === "-" ? a - b : a * b;
+  question = { a, b, op, answer };
+
+  const set = new Set([answer]);
+  let guard = 0;
+  while (set.size < 4 && guard++ < 60) {
+    const delta = pick([-3, -2, -1, 1, 2, 3, 4, -4]);
+    let cand = answer + delta;
+    if (cand < 0) cand = answer + Math.abs(delta) + 1;
+    set.add(cand);
+  }
+  const values = shuffle([...set]);
+  const colors = shuffle(PALETTE.slice());
+  bubbles = SLOTS.map((s, i) => ({
+    x: s.x, y: s.y, baseX: s.x, baseY: s.y, r: BR,
+    value: values[i], color: colors[i], wob: rnd(0, TAU), wrongT: 0, popT: 0,
+  }));
+
+  speak(`${a} ${opWord(op)} ${b} equals what?`);
+}
+
+function start() {
+  started = true; totalStars = 0; level = 1;
+  parts = []; celebrate = 0;
+  generateQuestion();
+}
+
+function handleTap(p) {
+  for (const b of bubbles) {
+    if (b.popT > 0) continue;
+    const dx = p.x - b.x, dy = p.y - b.y;
+    if (dx * dx + dy * dy < b.r * b.r) { tapBubble(b); return; }
+  }
+}
+
+function tapBubble(b) {
+  if (b.popT > 0) return;
+  if (b.value === question.answer) {
+    b.popT = 0.001;
+    totalStars++;
+    sfx.correct();
+    burst(b.x, b.y, b.color, 26);
+    flash(pick(CHEERS), "#6dffb3");
+    const newLevel = Math.min(4, 1 + Math.floor(totalStars / 8));
+    if (newLevel > level) { level = newLevel; setTimeout(() => { sfx.levelup(); }, 300); }
+    if (totalStars % 10 === 0) {
+      celebrate = 1.8; celebrateText = pick(MILESTONE_CHEERS) + "  " + totalStars + " STARS!";
+      shakeCam = 3;
+      for (let i = 0; i < 3; i++) setTimeout(() => burst(rnd(60, W - 60), rnd(120, H - 120), pick(PALETTE), 18), i * 120);
+    }
+    setTimeout(() => { if (started) generateQuestion(); }, 650);
+  } else {
+    b.wrongT = 0.4;
+    sfx.wrong();
+  }
+}
+
+function burst(x, y, color, n = 18) {
+  for (let i = 0; i < n; i++) {
+    const a = rnd(0, TAU), sp = rnd(60, 220);
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60, life: rnd(0.5, 1), t: 0, color: Math.random() < 0.5 ? color : pick(PALETTE), s: rnd(3, 6), rot: rnd(0, TAU), rotV: rnd(-6, 6) });
+  }
+}
+function flash(msg, color) { flashMsg = msg; flashTimer = 1; flashColor = color; }
+
+// ---------- update ----------
+let last = 0;
+function loop(ts) {
+  const dt = Math.min(0.033, (ts - last) / 1000 || 0.016);
+  last = ts;
+  update(dt);
+  draw(dt);
+  requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  for (const s of stars) s.tw += dt * s.spd;
+  if (flashTimer > 0) flashTimer -= dt;
+  if (celebrate > 0) celebrate -= dt;
+  if (shakeCam > 0) shakeCam = Math.max(0, shakeCam - dt * 12);
+
+  if (!started) return;
+
+  for (const b of bubbles) {
+    b.wob += dt * 1.6;
+    b.x = b.baseX + Math.sin(b.wob) * 5;
+    b.y = b.baseY + Math.cos(b.wob * 0.8) * 6;
+    if (b.wrongT > 0) b.wrongT -= dt;
+    if (b.popT > 0) b.popT += dt;
+  }
+
+  for (const p of parts) {
+    p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vy += 260 * dt; p.vx *= (1 - dt * 0.6); p.rot += p.rotV * dt;
+  }
+  parts = parts.filter(p => p.t < p.life);
+}
+
+// ---------- drawing ----------
+function drawBubble(b) {
+  if (b.popT > 0.35) return;
+  ctx.save();
+  let ox = 0;
+  if (b.wrongT > 0) ox = Math.sin(b.wrongT * 40) * 6;
+  const scale = b.popT > 0 ? clamp(1 + b.popT * 2.2, 1, 1.7) : 1;
+  const alpha = b.popT > 0 ? clamp(1 - b.popT * 3, 0, 1) : 1;
+  ctx.globalAlpha = alpha;
+  ctx.translate(b.x + ox, b.y);
+  ctx.scale(scale, scale);
+  glow(b.color, 20);
+  ctx.fillStyle = hexFill(b.color, 0.28);
+  ctx.strokeStyle = b.color; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, b.r, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(-b.r * 0.32, -b.r * 0.32, b.r * 0.28, 0, TAU);
+  ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fill();
+  noglow();
+  ctx.fillStyle = "#140b2e";
+  ctx.font = "bold 40px 'Trebuchet MS', sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(b.value), 0, 3);
+  ctx.restore();
+}
+
+function draw(dt) {
+  ctx.save();
+  if (shakeCam > 0) ctx.translate(rnd(-shakeCam, shakeCam), rnd(-shakeCam, shakeCam));
+  ctx.clearRect(-20, -20, W + 40, H + 40);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#1c1044"); grad.addColorStop(1, "#0d0722");
+  ctx.fillStyle = grad; ctx.fillRect(-20, -20, W + 40, H + 40);
+
+  for (const s of stars) {
+    ctx.globalAlpha = 0.35 + 0.4 * (0.5 + 0.5 * Math.sin(s.tw));
+    ctx.fillStyle = "#ffe9b0";
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.s, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (!started) { drawTitle(); ctx.restore(); return; }
+
+  // equation banner
+  ctx.textAlign = "center";
+  glow("#ffe066", 14);
+  ctx.fillStyle = "#ffe066"; ctx.font = "bold 46px 'Trebuchet MS', sans-serif";
+  ctx.fillText(`${question.a} ${question.op} ${question.b} = ?`, W / 2, 100);
+  noglow();
+
+  for (const b of bubbles) drawBubble(b);
+
+  for (const p of parts) {
+    ctx.globalAlpha = clamp(1 - p.t / p.life, 0, 1);
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    glow(p.color, 6); ctx.fillStyle = p.color;
+    ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s);
+    ctx.restore(); noglow();
+  }
+  ctx.globalAlpha = 1;
+
+  drawHUD();
+
+  if (flashTimer > 0) {
+    ctx.globalAlpha = clamp(flashTimer * 1.4, 0, 1);
+    glow(flashColor, 16);
+    ctx.fillStyle = flashColor; ctx.font = "bold 26px 'Trebuchet MS', sans-serif";
+    ctx.fillText(flashMsg, W / 2, 170);
+    noglow(); ctx.globalAlpha = 1;
+  }
+
+  if (celebrate > 0) {
+    ctx.globalAlpha = clamp(celebrate, 0, 1);
+    glow("#ff8fd9", 22);
+    ctx.fillStyle = "#ff8fd9"; ctx.font = "bold 34px 'Trebuchet MS', sans-serif";
+    ctx.fillText(celebrateText, W / 2, H / 2);
+    noglow(); ctx.globalAlpha = 1;
+  }
+
+  drawSpeakerToggle();
+
+  ctx.restore();
+}
+
+function drawSpeakerToggle() {
+  if (!canSpeak) return;
+  ctx.save(); ctx.translate(W - 30, 26);
+  glow(speechOn ? "#6dffb3" : "#5a5a7a", 10);
+  ctx.strokeStyle = speechOn ? "#6dffb3" : "#5a5a7a"; ctx.lineWidth = 2;
+  ctx.fillStyle = hexFill(speechOn ? "#6dffb3" : "#5a5a7a", 0.15);
+  ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill(); ctx.stroke();
+  noglow();
+  ctx.fillStyle = speechOn ? "#6dffb3" : "#8a8ab0";
+  ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(speechOn ? "🔊" : "🔈", 0, 1);
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.textAlign = "left"; ctx.font = "bold 16px 'Trebuchet MS', sans-serif";
+  glow("#ff8fd9", 10); ctx.fillStyle = "#ff8fd9";
+  ctx.fillText("⭐ " + totalStars, 14, 30);
+  noglow();
+  ctx.textAlign = "left"; ctx.fillStyle = "#4dd9ff"; glow("#4dd9ff", 8);
+  ctx.font = "bold 13px 'Trebuchet MS', sans-serif";
+  ctx.fillText("LEVEL " + level, 14, 52);
+  noglow();
+}
+
+function drawTitle() {
+  ctx.textAlign = "center";
+  glow("#ffe066", 26); ctx.fillStyle = "#ffe066"; ctx.font = "bold 48px 'Trebuchet MS', sans-serif";
+  ctx.fillText("STAR", W / 2, H / 2 - 110);
+  glow("#ff8fd9", 26); ctx.fillStyle = "#ff8fd9";
+  ctx.fillText("CATCH", W / 2, H / 2 - 60);
+  noglow();
+
+  ctx.fillStyle = "#cfd8ff"; ctx.font = "16px 'Trebuchet MS', sans-serif";
+  ctx.fillText("Tap the bubble with the right answer!", W / 2, H / 2 - 8);
+  ctx.font = "14px 'Trebuchet MS', sans-serif"; ctx.fillStyle = "#a8b0dd";
+  ctx.fillText("A fun way to practice math — ages 5 to 10", W / 2, H / 2 + 18);
+
+  const demoColors = PALETTE;
+  const dy = H / 2 + 80;
+  const dxs = [-150, -50, 50, 150];
+  for (let i = 0; i < 4; i++) {
+    ctx.save(); ctx.translate(W / 2 + dxs[i], dy + Math.sin(last / 400 + i) * 6);
+    glow(demoColors[i], 14);
+    ctx.fillStyle = hexFill(demoColors[i], 0.3); ctx.strokeStyle = demoColors[i]; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, 0, 30, 0, TAU); ctx.fill(); ctx.stroke();
+    noglow();
+    ctx.fillStyle = "#140b2e"; ctx.font = "bold 18px 'Trebuchet MS', sans-serif";
+    ctx.fillText(String([2, 5, 7, 9][i]), 0, 2);
+    ctx.restore();
+  }
+
+  if (Math.floor(last / 500) % 2 === 0) {
+    glow("#6dffb3", 14); ctx.fillStyle = "#6dffb3"; ctx.font = "bold 20px 'Trebuchet MS', sans-serif";
+    ctx.fillText(IS_TOUCH ? "TAP TO START" : "PRESS ENTER OR TAP", W / 2, H / 2 + 150);
+    noglow();
+  }
+}
+
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

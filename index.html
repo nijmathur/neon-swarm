@@ -88,6 +88,19 @@
   }
   .card.soon .badge { border-color: #565e8c; color: #8b93c9; text-shadow: none; }
 
+  .card.kids { border-color: rgba(109,255,179,0.4); }
+  .card.kids:hover, .card.kids:focus-visible {
+    border-color: var(--green);
+    box-shadow: 0 0 24px rgba(109,255,179,0.35), 0 0 80px rgba(109,255,179,0.12);
+  }
+  .card.kids h2 { color: var(--green); text-shadow: 0 0 10px rgba(109,255,179,0.7); }
+  .card.kids .badge { border-color: var(--green); color: var(--green); text-shadow: 0 0 8px rgba(109,255,179,0.6); }
+  .ages {
+    position: absolute; top: 12px; left: 12px; font-size: 10px; letter-spacing: 0.1em;
+    padding: 3px 8px; border-radius: 20px; background: rgba(109,255,179,0.12);
+    border: 1px solid rgba(109,255,179,0.4); color: #a8ffcf;
+  }
+
   footer {
     position: relative; z-index: 1; margin-top: 40px;
     font-size: 11px; color: #565e8c; letter-spacing: 0.15em; text-align: center;
@@ -155,6 +168,24 @@
       </div>
       <h2>VOID DRIFT</h2>
       <p>Momentum-driven space shooter. Rotate, thrust, and blast drifting rocks before they blast you.</p>
+      <span class="play">PLAY</span>
+    </a>
+
+    <a class="card kids" href="/star-catch">
+      <span class="ages">AGES 5&ndash;10</span>
+      <span class="badge">PLAYABLE</span>
+      <div class="cab" aria-hidden="true">
+        <svg width="150" height="48" viewBox="0 0 150 48">
+          <circle cx="35" cy="24" r="15" fill="rgba(77,217,255,0.28)" stroke="#4dd9ff" stroke-width="2"/>
+          <circle cx="72" cy="18" r="13" fill="rgba(255,143,217,0.28)" stroke="#ff8fd9" stroke-width="2"/>
+          <circle cx="107" cy="26" r="15" fill="rgba(109,255,179,0.28)" stroke="#6dffb3" stroke-width="2"/>
+          <text x="35" y="29" font-family="Trebuchet MS, sans-serif" font-weight="bold" font-size="14" fill="#140b2e" text-anchor="middle">5</text>
+          <text x="72" y="23" font-family="Trebuchet MS, sans-serif" font-weight="bold" font-size="12" fill="#140b2e" text-anchor="middle">3</text>
+          <text x="107" y="31" font-family="Trebuchet MS, sans-serif" font-weight="bold" font-size="14" fill="#140b2e" text-anchor="middle">8</text>
+        </svg>
+      </div>
+      <h2>STAR CATCH</h2>
+      <p>Friendly math game for young players. Pop the bubble with the right answer, earn stars, no pressure, no game over.</p>
       <span class="play">PLAY</span>
     </a>
   </div>
