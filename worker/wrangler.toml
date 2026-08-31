@@ -6,9 +6,11 @@ routes = [
   { pattern = "games.nmathur.net", custom_domain = true }
 ]
 
-[assets]
-directory = "./public"
-binding = "ASSETS"
+# Note: this Worker is self-contained — src/index.js has every page's HTML
+# inlined as a string constant (built by worker/build.js) and serves it
+# directly from a ROUTES map. There is no static assets binding; the
+# worker/public/ directory is a leftover from the very first deploy and is
+# not used by the current build or fetch handler.
 
 [observability]
 enabled = false
